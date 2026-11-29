@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- An Android build: an ARM64 debug APK with controller and touch input and hardware movie decoding. See
+  [android/README.md](android/README.md).
+
 ## 0.9.10 (2026-10-31)
 
 - The Japanese release follows the Switch's update 1.0.3, which brings it close to the overseas release:
