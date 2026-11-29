@@ -2,12 +2,13 @@
 //! macOS `.app`, `Contents/Resources`), as shin reads `shin.ini`. Options given on the actual command line take
 //! precedence.
 
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+#[cfg(any(not(target_os = "android"), test))]
+use std::path::PathBuf;
+use std::{ffi::OsString, path::Path};
 
-use anyhow::{Context, bail};
+#[cfg(not(target_os = "android"))]
+use anyhow::Context;
+use anyhow::bail;
 use clap::CommandFactory;
 
 use super::Cli;
@@ -18,11 +19,13 @@ pub const FILE_NAME: &str = "knife.ini";
 const PATH_OPTIONS: &[&str] = &["assets-dir", "mod-assets-dir", "save-file"];
 
 /// `knife.ini` candidates, most specific first.
+#[cfg(any(not(target_os = "android"), test))]
 pub fn candidates(executable: &Path) -> Vec<PathBuf> {
     super::executable_dirs(executable).into_iter().map(|dir| dir.join(FILE_NAME)).collect()
 }
 
 /// Long names of the options present on the command line.
+#[cfg(any(not(target_os = "android"), test))]
 fn explicit_options(args: &[OsString]) -> Vec<String> {
     let command = Cli::command();
     let mut names = Vec::new();
@@ -108,6 +111,7 @@ pub fn to_args(text: &str, folder: &Path, explicit: &[String]) -> anyhow::Result
 }
 
 /// Program name, then the first `knife.ini`'s options, then the command line.
+#[cfg(not(target_os = "android"))]
 pub fn merged_args() -> Vec<OsString> {
     let mut args: Vec<OsString> = std::env::args_os().collect();
     let program = if args.is_empty() { "knife".into() } else { args.remove(0) };

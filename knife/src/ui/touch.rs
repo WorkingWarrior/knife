@@ -422,6 +422,23 @@ impl Ui {
         self.click(game, r);
     }
 
+    /// Cancel an interrupted Android touch without triggering its tap or flick.
+    // Adapted from Iruma-chi/knife-android-, engine/knife/src/ui/touch.rs,
+    // commit a4303b6832bfafbc139fe1c77b9d33697643a609 (MPL-2.0).
+    #[cfg(target_os = "android")]
+    pub fn mouse_cancel(&mut self) {
+        self.touch.down = false;
+        self.touch.press = None;
+        self.touch.dragged = false;
+        self.touch.swallow = false;
+        self.touch.hovered = false;
+        self.touch.down_t = 0.0;
+        self.drag.release();
+        self.drag.vel = 0.0;
+        self.bar = None;
+        self.w.inp.touch_cancel();
+    }
+
     pub fn mouse_up(&mut self, game: &mut Game, r: &Renderer) {
         self.touch.down = false;
         if self.screen == Screen::Witch {

@@ -1,20 +1,19 @@
 //! Movie playback: the MP4 is demuxed here and its H.264 video decoded by the platform (VideoToolbox, Media
-//! Foundation or GStreamer, see `decoder`), its AAC audio by symphonia. An `ffmpeg` executable is the fallback
-//! when the platform decoder is unavailable.
+//! Foundation, MediaCodec or GStreamer, see `decoder`), its AAC audio by symphonia. Desktop targets also support
+//! an `ffmpeg` executable when the platform decoder is unavailable.
 
 mod audio;
 mod bitstream;
 mod decoder;
 mod mp4;
 
-use std::{
-    io::Read,
-    path::Path,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-};
+use std::{path::Path, process::Child, sync::mpsc};
+#[cfg(not(target_os = "android"))]
+use std::{io::Read, process::{Command, Stdio}};
 
-use anyhow::{Context, Result};
+#[cfg(not(target_os = "android"))]
+use anyhow::Context;
+use anyhow::Result;
 use knife_audio::Pcm;
 use knife_render::{Renderer, TexRef};
 
@@ -144,6 +143,7 @@ fn track_fps(path: &Path) -> f32 {
 }
 
 /// RGBA frames from `start` seconds on: the platform decoder, else an ffmpeg process.
+#[cfg(not(target_os = "android"))]
 fn spawn_video(
     path: &Path,
     start: f32,
@@ -158,6 +158,12 @@ fn spawn_video(
     Ok((Some(child), rx))
 }
 
+#[cfg(target_os = "android")]
+fn spawn_video(path: &Path, start: f32, fps: f32, pool: &decoder::FramePool) -> Result<(Option<Child>, mpsc::Receiver<Vec<u8>>)> {
+    decoder::spawn(path, start, fps, pool.clone()).map(|rx| (None, rx))
+}
+
+#[cfg(not(target_os = "android"))]
 fn spawn_ffmpeg(path: &Path, start: f32, pool: decoder::FramePool) -> Result<(Child, mpsc::Receiver<Vec<u8>>)> {
     let mut child = Command::new("ffmpeg")
         .args([
@@ -365,7 +371,7 @@ impl Drop for Movie {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use std::path::Path;
 

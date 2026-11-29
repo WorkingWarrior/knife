@@ -225,6 +225,10 @@ pub fn set_file(path: PathBuf) {
 /// directory (the working directory when the OS has none), as shin does.
 pub fn default_file(build: knife_core::exe::Build) -> PathBuf {
     let dir = dirs::data_dir().unwrap_or_default().join("knife");
+    default_file_in(dir, build)
+}
+
+pub fn default_file_in(dir: PathBuf, build: knife_core::exe::Build) -> PathBuf {
     match build {
         knife_core::exe::Build::Japanese => dir.join("savedata000"),
         knife_core::exe::Build::Overseas => dir.join("overseas").join("savedata000"),

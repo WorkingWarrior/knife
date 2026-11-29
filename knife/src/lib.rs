@@ -1,5 +1,7 @@
 //! knife: a reimplementation of the Tsukihime (2021) engine.
 
+#[cfg(target_os = "android")]
+mod android;
 mod assets;
 mod flow;
 mod flow_table;
@@ -33,10 +35,17 @@ use ui::Pad;
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::ActiveEventLoop,
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
+#[cfg(not(target_os = "android"))]
+use winit::event_loop::{ControlFlow, EventLoop};
+
+#[cfg(target_os = "android")]
+type AppEvent = gamepad::android::Event;
+#[cfg(not(target_os = "android"))]
+type AppEvent = ();
 
 // Options marked "Debug" (and --scene, --label, --auto) exist only with `--features debug`.
 #[derive(Parser, Clone)]
@@ -224,6 +233,8 @@ fn default_dir(name: &str) -> PathBuf {
 
 struct App {
     cli: Cli,
+    #[cfg(target_os = "android")]
+    android: android::State,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     game: Option<game::Game>,
@@ -246,6 +257,7 @@ struct App {
     /// runs the frames on a 60 Hz timer and nothing is presented
     occluded: bool,
     /// When the next frame runs while `occluded`
+    #[cfg(not(target_os = "android"))]
     hidden_tick: Instant,
 }
 
@@ -419,6 +431,9 @@ impl App {
         let s = w.inner_size();
         let (sw, sh) = (s.width as f64, s.height as f64);
         let scale = (sw / CANVAS_W as f64).min(sh / CANVAS_H as f64);
+        if scale == 0.0 {
+            return (-1.0, -1.0);
+        }
         let (ox, oy) = ((sw - CANVAS_W as f64 * scale) / 2.0, (sh - CANVAS_H as f64 * scale) / 2.0);
         (((x - ox) / scale) as f32, ((y - oy) / scale) as f32)
     }
@@ -595,7 +610,13 @@ impl App {
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<AppEvent> for App {
+    #[cfg(target_os = "android")]
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.android_about_to_wait(el);
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if !self.occluded || self.game.is_none() {
             return;
@@ -609,12 +630,25 @@ impl ApplicationHandler for App {
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        self.android_resumed(el);
+        #[cfg(not(target_os = "android"))]
         if self.window.is_none()
             && let Err(e) = self.init(el)
         {
             eprintln!("startup failed: {e:#}");
             el.exit();
         }
+    }
+
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.android_suspended();
+    }
+
+    #[cfg(target_os = "android")]
+    fn user_event(&mut self, el: &ActiveEventLoop, event: AppEvent) {
+        self.android_event(el, event);
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -630,7 +664,18 @@ impl ApplicationHandler for App {
                     r.resize(s.width.max(1), s.height.max(1));
                 }
             }
+            #[cfg(target_os = "android")]
+            WindowEvent::Focused(focused) => self.android_focus(focused),
+            #[cfg(target_os = "android")]
+            _ if !self.android.running() => {}
+            #[cfg(target_os = "android")]
+            WindowEvent::Touch(touch) => self.android_touch(touch),
             WindowEvent::RedrawRequested => {
+                #[cfg(target_os = "android")]
+                if let Err(error) = self.android_restore_surface() {
+                    self.android_surface_lost(error);
+                    return;
+                }
                 self.tick(el);
                 if !self.occluded
                     && let Some(w) = &self.window
@@ -640,6 +685,7 @@ impl ApplicationHandler for App {
             }
             // a hidden window's presents don't wait for the display (or stall for a second each), and the time
             // spent so would come back as a burst of catch-up steps: run the hidden frames on a timer instead
+            #[cfg(not(target_os = "android"))]
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 if let Some(r) = &mut self.renderer {
@@ -789,6 +835,7 @@ fn parse_language(s: &str) -> Result<i16, String> {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn run_desktop() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -826,11 +873,13 @@ fn configure_engine(cli: &Cli) -> Result<()> {
 }
 
 impl App {
-    fn new(cli: Cli) -> Self {
+    fn new(cli: Cli, #[cfg(target_os = "android")] android: android::State) -> Self {
         let next_shot = cli.shot_from as f32;
         let scripted = !cli.keys.is_empty();
         Self {
             cli,
+            #[cfg(target_os = "android")]
+            android,
             window: None,
             renderer: None,
             game: None,
@@ -846,6 +895,7 @@ impl App {
             scripted,
             title_language: None,
             occluded: false,
+            #[cfg(not(target_os = "android"))]
             hidden_tick: Instant::now(),
         }
     }
