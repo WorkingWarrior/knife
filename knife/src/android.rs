@@ -270,6 +270,7 @@ impl App {
         self.android.finger = None;
         self.wasd.fill(false);
         self.kl.fill(false);
+        self.ctrl = false;
         let _ = self.gamepads.android_reset();
         if let (Some(g), Some(ui)) = (&mut self.game, &mut self.ui) {
             ui.android_reset_input();
