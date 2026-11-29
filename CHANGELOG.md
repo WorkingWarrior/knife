@@ -4,6 +4,9 @@
 
 - An Android build: an ARM64 debug APK with controller and touch input and hardware movie decoding. See
   [android/README.md](android/README.md).
+- Witch on the Holy Night: when only read text is skipped, a skip now drops to normal speed at an unread message
+  (looping backgrounds and effects no longer race while the button is held) and no longer starts on one. A skip
+  still held goes on by itself at the next read message.
 
 ## 0.9.10 (2026-10-31)
 
