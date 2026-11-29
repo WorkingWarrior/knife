@@ -402,7 +402,11 @@ impl Quad {
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
+    #[cfg(target_os = "android")]
+    instance: wgpu::Instance,
+    #[cfg(target_os = "android")]
+    adapter: wgpu::Adapter,
     config: wgpu::SurfaceConfiguration,
     pub bc_supported: bool,
     sampler: wgpu::Sampler,
@@ -440,13 +444,39 @@ pub enum Upload<'a> {
     R8(&'a [u8]),
 }
 
+fn surface_configuration(surface: &wgpu::Surface<'_>, adapter: &wgpu::Adapter, width: u32, height: u32) -> Result<wgpu::SurfaceConfiguration> {
+    let caps = surface.get_capabilities(adapter);
+    // plain 8-bit and never sRGB, as the Switch draws: compositors treat float (and some 10-bit) surfaces as
+    // linear or HDR, which washes the colours out
+    let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
+        .into_iter()
+        .find(|f| caps.formats.contains(f))
+        .or_else(|| caps.formats.iter().copied().find(|f| !f.is_srgb()))
+        .or_else(|| caps.formats.first().copied())
+        .context("no compatible surface format for the current adapter")?;
+    Ok(wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: width.max(1),
+        height: height.max(1),
+        present_mode: wgpu::PresentMode::AutoVsync,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: wgpu::CompositeAlphaMode::Auto,
+        view_formats: vec![],
+        color_space: Default::default(),
+    })
+}
+
 impl Renderer {
     pub fn new(window: Arc<impl wgpu::DisplayAndWindowHandle + 'static>, width: u32, height: u32) -> Result<Self> {
         let defaults = wgpu::InstanceDescriptor::new_without_display_handle();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             flags: wgpu::InstanceFlags::default(),
             // WGPU_BACKEND (e.g. `dx12`, `vulkan`, `metal`) picks the graphics API, as in other wgpu programs
+            #[cfg(not(target_os = "android"))]
             backends: defaults.backends.with_env(),
+            #[cfg(target_os = "android")]
+            backends: wgpu::Backends::VULKAN,
             ..defaults
         });
         let surface = instance.create_surface(window).context("creating surface")?;
@@ -459,6 +489,8 @@ impl Renderer {
         .context("no suitable GPU adapter")?;
         tracing::info!("adapter: {:?}", adapter.get_info());
         let bc_supported = adapter.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        #[cfg(target_os = "android")]
+        tracing::info!("Vulkan textures: {}", if bc_supported { "native BC" } else { "software BC decode to RGBA8" });
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("knife"),
             required_features: if bc_supported {
@@ -466,30 +498,15 @@ impl Renderer {
             } else {
                 wgpu::Features::empty()
             },
+            #[cfg(not(target_os = "android"))]
             required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            #[cfg(target_os = "android")]
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()).using_alignment(adapter.limits()),
             ..Default::default()
         }))
         .context("creating device")?;
 
-        let caps = surface.get_capabilities(&adapter);
-        // plain 8-bit and never sRGB, as the Switch draws: compositors treat float (and some 10-bit) surfaces as
-        // linear or HDR, which washes the colours out
-        let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
-            .into_iter()
-            .find(|f| caps.formats.contains(f))
-            .or_else(|| caps.formats.iter().copied().find(|f| !f.is_srgb()))
-            .unwrap_or(caps.formats[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: width.max(1),
-            height: height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: vec![],
-            color_space: Default::default(),
-        };
+        let config = surface_configuration(&surface, &adapter, width, height)?;
         surface.configure(&device, &config);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -617,7 +634,11 @@ impl Renderer {
         Ok(Self {
             device,
             queue,
-            surface,
+            surface: Some(surface),
+            #[cfg(target_os = "android")]
+            instance,
+            #[cfg(target_os = "android")]
+            adapter,
             config,
             bc_supported,
             sampler,
@@ -695,13 +716,38 @@ impl Renderer {
         *rt = new;
     }
 
+    /// Android invalidates the native window as soon as the suspension callback returns.
+    #[cfg(target_os = "android")]
+    pub fn suspend_surface(&mut self) {
+        self.surface = None;
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_some()
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn resume_surface(&mut self, window: Arc<impl wgpu::DisplayAndWindowHandle + 'static>, width: u32, height: u32) -> Result<()> {
+        if self.surface.is_none() {
+            let surface = self.instance.create_surface(window).context("recreating Android surface")?;
+            let config = surface_configuration(&surface, &self.adapter, width, height)?;
+            surface.configure(&self.device, &config);
+            self.surface = Some(surface);
+            self.config = config;
+            self.fit_scale();
+        }
+        Ok(())
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
+        let Some(surface) = &self.surface else { return };
         if width == 0 || height == 0 {
             return;
         }
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        surface.configure(&self.device, &self.config);
         self.fit_scale();
     }
 
@@ -1282,14 +1328,22 @@ impl Renderer {
     /// Scale `canvas` into the window (letterboxed) through the output curve, then submit and present.
     pub fn present(&mut self, mut encoder: wgpu::CommandEncoder, canvas: &RenderTarget) {
         self.frames += 1;
-        if self.hidden {
+        let Some(surface) = self.surface.as_ref().filter(|_| !self.hidden) else {
             self.queue.submit([encoder.finish()]);
             return;
-        }
-        let frame = match self.surface.get_current_texture() {
+        };
+        let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
+            wgpu::CurrentSurfaceTexture::Lost => {
+                #[cfg(target_os = "android")]
+                self.suspend_surface();
+                #[cfg(not(target_os = "android"))]
+                surface.configure(&self.device, &self.config);
+                self.queue.submit([encoder.finish()]);
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                surface.configure(&self.device, &self.config);
                 self.queue.submit([encoder.finish()]);
                 return;
             }
