@@ -52,6 +52,8 @@ folder (`ja`, `en2`, ...) with files of its own replaces the game data's. Everyt
 
 ## Building and running
 
+For Android (an ARM64 debug APK), see [android/README.md](android/README.md).
+
 ```sh
 cargo build --release -p knife
 ./target/release/knife -a <romfs folder>

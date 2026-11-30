@@ -43,6 +43,30 @@ pub enum Pad {
 }
 
 impl Ui {
+    #[cfg(target_os = "android")]
+    pub(crate) fn android_back(&mut self, game: &mut Game, renderer: &Renderer) {
+        let was_held = self.pads_held & (1 << Pad::B as u32) != 0;
+        self.pad(game, renderer, Pad::B, true, false);
+        if !was_held {
+            self.pad(game, renderer, Pad::B, false, false);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn android_reset_input(&mut self) {
+        self.mouse_cancel();
+        self.pads_held = 0;
+        self.enter_held = false;
+        self.touch.zl = None;
+        self.touch.zr = None;
+        self.stick = [0; 2];
+        self.rstick = 0;
+        self.nav_repeat = false;
+        self.w.inp.held = 0;
+        self.w.inp.pressed = 0;
+        self.w.inp.repeat = 0;
+    }
+
     /// A controller button went down (`pressed`) or up. Key repeat only moves cursors.
     pub fn pad(&mut self, game: &mut Game, r: &Renderer, b: Pad, pressed: bool, repeat: bool) {
         // held buttons

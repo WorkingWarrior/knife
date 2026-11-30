@@ -161,6 +161,19 @@ impl WIn {
         }
     }
 
+    // Adapted from Iruma-chi/knife-android-, engine/knife/src/ui/witch.rs,
+    // commit a4303b6832bfafbc139fe1c77b9d33697643a609 (MPL-2.0).
+    #[cfg(target_os = "android")]
+    pub(super) fn touch_cancel(&mut self) {
+        self.finger = None;
+        self.released = false;
+        self.hovered = false;
+        self.touch = 0;
+        self.flick = 0;
+        self.active = false;
+        self.began = false;
+    }
+
     /// Mouse wheel / trackpad notches (+ up); a trackpad's fractions add up to whole notches.
     pub fn wheel(&mut self, lines: f32) {
         if self.wheel_acc != 0.0 && self.wheel_acc.signum() != lines.signum() {

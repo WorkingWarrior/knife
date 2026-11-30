@@ -90,6 +90,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
+ "simd_cesu8",
  "thiserror 2.0.21",
 ]
 
@@ -1480,10 +1481,13 @@ dependencies = [
  "gstreamer-app",
  "gstreamer-video",
  "image",
+ "jni",
  "knife-audio",
  "knife-core",
  "knife-render",
  "mp4",
+ "ndk",
+ "ndk-sys",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",

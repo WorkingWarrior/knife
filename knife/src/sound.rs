@@ -190,6 +190,11 @@ pub struct Sound {
 }
 
 impl Sound {
+    #[cfg(target_os = "android")]
+    pub fn set_lifecycle_paused(&mut self, paused: bool) {
+        self.audio.set_lifecycle_paused(paused);
+    }
+
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {

@@ -1,6 +1,8 @@
 //! Audio playback on top of kira: decoded PCM sounds with volume ramps, looping and
 //! stop/fade control from the game thread.
 
+#[cfg(target_os = "android")]
+mod android;
 pub mod bfsar;
 pub mod codec;
 
@@ -10,13 +12,17 @@ use std::sync::{
 };
 
 use anyhow::Result;
+#[cfg(not(target_os = "android"))]
+use kira::DefaultBackend as Output;
 use kira::{
-    AudioManager, AudioManagerSettings, DefaultBackend, Frame,
+    AudioManager, AudioManagerSettings, Frame,
     info::Info,
     sound::{Sound, SoundData},
 };
 use parking_lot::Mutex;
 
+#[cfg(target_os = "android")]
+use android::Output;
 pub use codec::Pcm;
 
 #[derive(Debug, Clone, Copy)]
@@ -430,7 +436,7 @@ impl SoundData for PcmSoundData {
 }
 
 pub struct Audio {
-    manager: Option<AudioManager<DefaultBackend>>,
+    manager: Option<AudioManager<Output>>,
     /// sounds started since the last `flush`
     queued: Vec<PcmSoundData>,
     staged: Staged,
@@ -439,7 +445,7 @@ pub struct Audio {
 impl Audio {
     pub fn new() -> Self {
         let settings = AudioManagerSettings { backend_settings: backend_settings(), ..Default::default() };
-        let manager = match AudioManager::<DefaultBackend>::new(settings) {
+        let manager = match AudioManager::<Output>::new(settings) {
             Ok(m) => Some(m),
             Err(e) => {
                 tracing::error!("audio disabled: {e}");
@@ -453,9 +459,21 @@ impl Audio {
         }
     }
 
+    /// Close the output while the app is in the background; the sounds keep their positions.
+    #[cfg(target_os = "android")]
+    pub fn set_lifecycle_paused(&mut self, paused: bool) {
+        if let Some(manager) = &mut self.manager {
+            manager.backend_mut().set_paused(paused);
+        }
+    }
+
     /// Once a frame, after the game's and the UI's update: hand the frame's changes and new sounds to the
     /// mixer together (nn::atk's update, sub_106734, flushes a frame's commands to the renderer).
     pub fn flush(&mut self) {
+        #[cfg(target_os = "android")]
+        if let Some(manager) = &mut self.manager {
+            manager.backend_mut().update();
+        }
         let staged = std::mem::take(&mut *self.staged.lock());
         for (ctl, f) in staged {
             f(&mut ctl.lock());

@@ -1,5 +1,5 @@
 //! Game controllers, turned into the same Switch buttons the keyboard drives (`ui::Pad`); all controllers act as
-//! one. gilrs reads them (after shin-input's `RawInputAccumulator`), except on macOS: there, once another app
+//! one. gilrs reads them (after shin-input's `RawInputAccumulator`) on most desktops. On macOS, once another app
 //! uses a PlayStation / Xbox pad through the GameController framework, raw HID clients such as gilrs stop
 //! getting it until it reconnects, so knife polls the GameController framework itself (as SDL does). Directions repeat like the exe's pad layer
 //! (sub_B37D0): the d-pad and both sticks fire when first held, again after 15 frames, then every 5 (the rates
@@ -9,8 +9,10 @@
 
 use std::collections::HashMap;
 
-
 use crate::ui::Pad;
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android;
 
 const PADS: [Pad; 20] = [
     Pad::Up,
@@ -48,7 +50,7 @@ fn index(p: Pad) -> usize {
     PADS.iter().position(|&q| q == p).unwrap()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Controller {
     buttons: [bool; PADS.len()],
     left: [f32; 2],
@@ -77,7 +79,10 @@ impl Controller {
 pub type PadEvent = (Pad, bool, bool);
 
 pub struct Gamepads {
+    #[cfg(not(target_os = "android"))]
     backend: backend::Backend,
+    #[cfg(target_os = "android")]
+    android: android::State,
     /// by backend id
     pads: HashMap<usize, Controller>,
     held: [bool; PADS.len()],
@@ -87,7 +92,15 @@ pub struct Gamepads {
 
 impl Gamepads {
     pub fn new() -> Self {
-        Self { backend: backend::Backend::new(), pads: HashMap::new(), held: [false; PADS.len()], repeat: None }
+        Self {
+            #[cfg(not(target_os = "android"))]
+            backend: backend::Backend::new(),
+            #[cfg(target_os = "android")]
+            android: android::State::default(),
+            pads: HashMap::new(),
+            held: [false; PADS.len()],
+            repeat: None,
+        }
     }
 
     /// The left stick summed over the controllers, each axis in -128..128 with y up (sub_B37D0: x * 128
@@ -109,11 +122,32 @@ impl Gamepads {
 
     /// Read the controllers after `frames` 60 Hz frames: presses, releases and direction repeats.
     pub fn poll(&mut self, frames: f32) -> Vec<PadEvent> {
-        self.backend.read(&mut self.pads);
-        self.step(frames)
+        #[cfg(not(target_os = "android"))]
+        {
+            self.backend.read(&mut self.pads);
+            self.step(frames)
+        }
+        #[cfg(target_os = "android")]
+        {
+            let held = self.android.sample(&mut self.pads);
+            self.step_held(held, frames)
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn android_event(&mut self, event: android::Event) {
+        self.android.apply(event);
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn android_reset(&mut self) -> Vec<PadEvent> {
+        self.android.apply(android::Event::Reset);
+        self.pads.clear();
+        self.step_held([false; PADS.len()], 0.0)
     }
 
     /// Button changes and direction repeats since the last pass, `frames` 60 Hz frames ago.
+    #[cfg(any(not(target_os = "android"), test))]
     fn step(&mut self, frames: f32) -> Vec<PadEvent> {
         let mut now = [false; PADS.len()];
         for c in self.pads.values() {
@@ -121,6 +155,10 @@ impl Gamepads {
                 *n |= h;
             }
         }
+        self.step_held(now, frames)
+    }
+
+    fn step_held(&mut self, now: [bool; PADS.len()], frames: f32) -> Vec<PadEvent> {
         let mut out = Vec::new();
         for (i, &p) in PADS.iter().enumerate() {
             if now[i] != self.held[i] {
@@ -148,7 +186,7 @@ impl Gamepads {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 mod backend {
     use std::collections::HashMap;
 
@@ -301,7 +339,7 @@ mod tests {
 
     #[test]
     fn directions_repeat_like_the_exe() {
-        let mut g = Gamepads { backend: backend::Backend::new(), pads: HashMap::new(), held: [false; PADS.len()], repeat: None };
+        let mut g = Gamepads::new();
         g.pads.insert(0, Controller { left: [0.0, -0.9], ..Default::default() });
         // pressed at once, repeats after 15 frames, then every 5
         let mut log = Vec::new();

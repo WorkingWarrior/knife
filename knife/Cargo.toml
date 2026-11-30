@@ -30,7 +30,7 @@ tungstenite = "0.30"
 sys-locale = "0.3.2"
 
 # Movies are decoded by the platform: VideoToolbox on macOS, Media Foundation on Windows and GStreamer
-# elsewhere. An ffmpeg executable is the fallback.
+# on desktop Linux and BSD. An ffmpeg executable is the desktop fallback.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = "0.3.2"
 objc2-core-media = "0.3.2"
@@ -52,14 +52,20 @@ windows = { version = "0.62.2", features = [
 # the version winit uses, so its HMONITOR matches
 windows-sys = { version = "0.52.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
 
-[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "macos", windows)))'.dependencies]
 gst = { package = "gstreamer", version = "0.25.4" }
 gst-app = { package = "gstreamer-app", version = "0.25.2" }
 gst-video = { package = "gstreamer-video", version = "0.25.4" }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "macos")))'.dependencies]
 # controllers (macOS uses the GameController framework instead)
 gilrs = "0.11.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-game-activity"] }
+jni = "0.22.4"
+ndk = { version = "0.9.0", features = ["media", "api-level-28"] }
+ndk-sys = "0.6.0"
 
 [features]
 # Debug command-line options (screenshots, scripted input, scene / slot / screen at startup); not

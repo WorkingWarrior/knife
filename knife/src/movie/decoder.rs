@@ -1,5 +1,5 @@
 //! H.264 decoding with the platform decoder (after shin-video's `h264_decoder`): VideoToolbox on macOS, Media
-//! Foundation on Windows, GStreamer elsewhere. Each runs on its own thread, gets the MP4 samples in decode order
+//! Foundation on Windows, MediaCodec on Android, GStreamer elsewhere. Each runs on its own thread, gets the MP4 samples in decode order
 //! and hands NV12 frames back in presentation order, converted to RGBA for the movie texture.
 
 use std::{path::Path, sync::mpsc};
@@ -12,7 +12,13 @@ use super::{
     mp4::{Mp4, TrackReader, presentation_times, sync_samples},
 };
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(any(target_os = "android", test))]
+#[path = "android_yuv.rs"]
+mod android_yuv;
+#[cfg(target_os = "android")]
+#[path = "android.rs"]
+mod platform;
+#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
 #[path = "gstreamer.rs"]
 mod platform;
 #[cfg(windows)]
@@ -57,9 +63,10 @@ pub struct Packet<'a> {
     /// Annex B with start codes, parameter sets before IDR frames
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub annex_b: &'a [u8],
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(any(windows, target_os = "android"), allow(dead_code))]
     pub decode_time: u64,
     pub presentation_time: i64,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub duration: u32,
 }
 
@@ -180,6 +187,7 @@ fn run<D: FrameDecoder>(
 ///
 /// # Safety
 /// `source` must be readable for `stride * (rows - 1) + width` bytes.
+#[cfg(not(target_os = "android"))]
 pub unsafe fn copy_plane(plane: &mut Vec<u8>, source: *const u8, stride: usize, width: usize, rows: usize) {
     plane.clear();
     plane.reserve(width * rows);
